@@ -730,6 +730,52 @@ def analisis_qft(ticker: str, periodo: str = "2y"):
     return resultado
 
 
+@app.get("/api/backtest-agentes/{ticker}")
+def backtest_agentes_endpoint(ticker: str, periodo: str = "5y", costo_pct: float = 0.0025):
+    """Backtest walk-forward del sistema de agentes sobre la historia, con costos,
+    Deflated Sharpe y PBO. Lento (~1-2 min); se cachea 60 min."""
+    ticker = ticker.upper().strip()
+    key = f"btagentes_{ticker}_{periodo}_{costo_pct}"
+    if cache_ok(key, 60):
+        return _cache[key]
+
+    from backtest_agentes import backtest_agentes, pbo_agentes, resumen_backtest
+
+    dl = get_data_layer()
+    df = dl.get_ohlcv(ticker, "largo", periodo)
+    if df.empty:
+        raise HTTPException(404, f"Sin datos para {ticker}")
+    try:
+        res = backtest_agentes(df, ticker, costo_pct=costo_pct)
+        m = resumen_backtest(res)
+        pbo = pbo_agentes(df, ticker, costo_pct)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    eq = res.equity
+    bh = res.buy_hold
+    paso = max(1, len(eq) // 250)
+    resultado = {
+        "ticker": ticker, "periodo": periodo, "costo_pct": costo_pct,
+        "timestamp": datetime.now().isoformat(),
+        "metricas": {k: v for k, v in m.items() if k != "deflated_sharpe"},
+        "deflated_sharpe": m["deflated_sharpe"],
+        "pbo": pbo.get("pbo"),
+        "pbo_configs": pbo.get("n_configs"),
+        "trades": res.trades.assign(
+            entrada=res.trades["entrada"].astype(str) if len(res.trades) else [],
+            salida=res.trades["salida"].astype(str) if len(res.trades) else [],
+        ).tail(12).to_dict("records") if len(res.trades) else [],
+        "curva": {
+            "fechas": [str(d.date()) for d in eq.index[::paso]],
+            "estrategia": [round(float(v), 4) for v in eq.values[::paso]],
+            "buy_hold": [round(float(v), 4) for v in bh.values[::paso]],
+        },
+    }
+    _cache[key] = resultado
+    return resultado
+
+
 @app.get("/api/entrenar/{ticker}")
 async def entrenar(ticker: str, background_tasks: BackgroundTasks):
     """Entrena el modelo ML en background."""

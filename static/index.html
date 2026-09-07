@@ -953,6 +953,27 @@
         </div>
       </div>
     </div>
+
+    <div style="margin-top:22px" class="view-title" >¿Esta estrategia tiene edge?</div>
+    <div class="view-sub">
+      Backtest walk-forward del debate de agentes sobre la historia, con
+      comisión + spread + slippage, más Deflated Sharpe Ratio y Probability of
+      Backtest Overfitting. Usa el ticker de la barra de arriba. Tarda ~1-2&nbsp;min.
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+      <label style="font-size:11px;color:var(--text2)">Costo por lado (%)
+        <input class="search-input" id="bt-costo" type="number" step="0.05" value="0.25"
+               style="max-width:90px;padding:6px 8px;font-size:12px;margin-left:6px">
+      </label>
+      <button class="btn" onclick="backtestAgentes()">BACKTEAR ESTRATEGIA</button>
+    </div>
+    <div class="card">
+      <div id="bt-agentes-content">
+        <div style="color:var(--text2);font-size:12px;padding:12px">
+          Elegí un ticker arriba y presioná BACKTEAR.
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ══════ VISTA: PORTFOLIO ══════ -->
@@ -1877,6 +1898,75 @@ function renderMacro(d) {
 }
 
 // ── Debate de agentes ───────────────────────────────────────
+let btAgentesChart = null
+async function backtestAgentes() {
+  const ticker = $('ticker-input').value.trim().toUpperCase()
+  if (!ticker) { alert('Escribí un ticker en la barra de arriba'); return }
+  const costo = (parseFloat($('bt-costo').value) || 0.25) / 100
+  $('bt-agentes-content').innerHTML =
+    `<div class="loading"><div class="spinner"></div> Backtesteando ${ticker} sobre la historia (~1-2 min)...</div>`
+  try {
+    const r = await fetch(`${API}/backtest-agentes/${encodeURIComponent(ticker)}?costo_pct=${costo}`)
+    if (!r.ok) { const e = await r.json(); throw new Error(e.detail || 'Error del servidor') }
+    renderBacktestAgentes(await r.json())
+  } catch (e) {
+    $('bt-agentes-content').innerHTML = `<div class="error-msg">${e.message}</div>`
+  }
+}
+
+function renderBacktestAgentes(d) {
+  const m = d.metricas, dsr = d.deflated_sharpe
+  const gana = m.vs_buy_hold_pct > 0
+  const veredicto = dsr.verdict === 'credible' ? 'creíble'
+                  : dsr.verdict === 'inconclusive' ? 'no concluyente' : 'probablemente sobreajuste'
+  const vc = dsr.verdict === 'credible' ? 'var(--green)' : dsr.verdict === 'inconclusive' ? 'var(--yellow)' : 'var(--red)'
+
+  $('bt-agentes-content').innerHTML = `
+    <div class="card-title">BACKTEST — ${d.ticker}
+      <span style="color:var(--text2);font-weight:400;font-size:11px">&nbsp;│&nbsp; ${m.años} años · costo ${(d.costo_pct*100).toFixed(2)}%/lado</span>
+    </div>
+    <div style="margin:10px 0 14px;padding:10px 12px;border-radius:4px;background:var(--bg3);border:1px solid var(--border);font-size:12px;line-height:1.6">
+      La estrategia ${gana ? '<strong style="color:var(--green)">le ganó</strong>' : '<strong style="color:var(--red)">perdió contra</strong>'}
+      comprar y esperar por <strong>${Math.abs(m.vs_buy_hold_pct).toFixed(1)} puntos</strong>
+      (estrategia CAGR ${m.cagr_pct >= 0 ? '+' : ''}${m.cagr_pct}% vs buy&amp;hold ${m.buy_hold_cagr_pct >= 0 ? '+' : ''}${m.buy_hold_cagr_pct}%).
+    </div>
+    <table class="var-table" style="max-width:560px;margin-bottom:16px">
+      <tr><th>Métrica</th><th>Estrategia</th><th></th></tr>
+      <tr><td>Retorno total</td><td>${m.retorno_total_pct >= 0 ? '+' : ''}${m.retorno_total_pct}%</td><td style="color:var(--text2)">CAGR ${m.cagr_pct >= 0 ? '+' : ''}${m.cagr_pct}%</td></tr>
+      <tr><td>Sharpe / Sortino</td><td>${m.sharpe} / ${m.sortino}</td><td style="color:var(--text2)">&lt;0 = pierde plata ajustada por riesgo</td></tr>
+      <tr><td>Max drawdown / Calmar</td><td>${m.max_drawdown_pct}% / ${m.calmar}</td><td></td></tr>
+      <tr><td>Trades</td><td>${m.n_trades} (${m.trades_por_año}/año)</td><td style="color:var(--text2)">hit rate ${m.hit_rate_pct}% · hold ${m.hold_promedio_dias}d</td></tr>
+      <tr><td>Deflated Sharpe Ratio</td><td>${dsr.dsr}</td><td style="color:${vc}">${veredicto} · umbral por azar SR=${dsr.sr_threshold}</td></tr>
+      <tr><td>PBO ${d.pbo != null ? `(${d.pbo_configs} configs)` : ''}</td><td>${d.pbo != null ? d.pbo : '—'}</td><td style="color:var(--text2)">0.5 = la selección de parámetros no informa; bajo = generaliza</td></tr>
+    </table>
+    <div class="chart-container" style="height:300px"><canvas id="bt-agentes-chart"></canvas></div>
+    <div style="font-size:10px;color:var(--text2);margin-top:8px;line-height:1.5">
+      Curva de capital de la estrategia vs comprar y esperar (ambas base 1.0).
+      Costos más altos y una grilla de parámetros más grande empeoran el DSR y el PBO.
+    </div>`
+
+  const c = d.curva
+  if (btAgentesChart) btAgentesChart.destroy()
+  btAgentesChart = new Chart($('bt-agentes-chart').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: c.fechas,
+      datasets: [
+        { label: 'estrategia (agentes)', data: c.estrategia, borderColor: '#00d4ff', borderWidth: 1.6, pointRadius: 0, tension: 0.1 },
+        { label: 'buy & hold', data: c.buy_hold, borderColor: '#5a7a99', borderWidth: 1.3, borderDash: [5,3], pointRadius: 0, tension: 0.1 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#c9d5e0', font: { size: 10 } } } },
+      scales: {
+        x: { ticks: { color: '#5a7a99', maxTicksLimit: 8, font: { size: 9 } }, grid: { color: '#1e2a38' } },
+        y: { ticks: { color: '#5a7a99', font: { size: 9 } }, grid: { color: '#1e2a38' } },
+      }
+    }
+  })
+}
+
 async function cargarAgentes() {
   const tickers = $('agentes-input').value.trim()
   if (!tickers) return

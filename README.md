@@ -151,7 +151,7 @@ usa esto para limpiar la covarianza antes de optimizar.
 
 El paquete `varengine/` implementa desde cero la medición de riesgo de mercado y
 su validación supervisora. Es el módulo con test más completos del repo
-(97 tests que verifican **propiedades matemáticas**, no snapshots).
+(97 tests que verifican **propiedades matemáticas**, no snapshots; 101 con los del backtest de agentes).
 
 > **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)** — documento de referencia con
 > las fórmulas, hipótesis nulas y supuestos de todo el framework.
@@ -504,6 +504,28 @@ python sistema_agentes.py         # debate sobre el top-10 crypto + acciones
 python regimen_direccional.py     # versión adaptativa por régimen
 ```
 
+### ¿Tiene edge? — `backtest_agentes.py`
+
+El sistema decide y opera, pero nada le pregunta si alguna vez funcionó.
+`backtest_agentes.py` lo backtestea de verdad: recorre la historia bar a bar,
+reconstruye el `ContextoMercado` con **solo datos hasta ese día**, corre el mismo
+debate Bull/Bear/Risk, y simula una estrategia long-only (COMPRAR entra;
+VENDER / stop / take-profit / tiempo máximo sale) cobrando **comisión + spread +
+slippage** (0.25%/lado por defecto). Después corre el **Deflated Sharpe Ratio** y
+el **PBO** de `varengine/diagnostics.py`.
+
+El resultado, sobre BTC y AAPL con ~5 años de historia: la estrategia **pierde
+contra comprar y esperar** por decenas de puntos, el Sharpe es negativo, el
+Deflated Sharpe da 0 ("likely overfit") y el PBO ≈ 0.5 (la selección de
+parámetros no generaliza). Es exactamente lo que uno espera de un sistema
+heurístico sin validar — y tenerlo medido, en vez de descubrirlo con plata, es el
+punto.
+
+```bash
+python backtest_agentes.py BTC-USD          # backtest + DSR + PBO
+python backtest_agentes.py AAPL 0.004        # con 0.4%/lado de costo
+```
+
 ---
 
 ## Capa de datos
@@ -587,6 +609,7 @@ glosario en los paneles.
 | `GET /api/señales` | señales rápidas; sin parámetros usa la watchlist de 40 |
 | `GET /api/macro` | sentimiento cripto: Fear & Greed, dominancia BTC, top-10 |
 | `GET /api/entrenar/{ticker}` | entrena el modelo ML en background |
+| `GET /api/backtest-agentes/{ticker}` | backtest walk-forward del sistema de agentes con costos + DSR + PBO |
 | `/api/bot/status` · `start` · `stop` · `ciclo` · `config` | control del bot de paper trading desde el dashboard |
 
 > Nota: `/api/analizar` devuelve un `var_95_diario` simple (percentil 5). La
@@ -696,8 +719,9 @@ econophysics-ml/
 │   ├── plots.py                      figuras del reporte
 │   └── README.md                     referencia técnica (inglés)
 │
+├── backtest_agentes.py               ¿el sistema de agentes tiene edge? (walk-forward + DSR + PBO)
 ├── var_analysis.py                   análisis VaR end-to-end (reproduce el hallazgo)
-├── tests/test_varengine.py           97 tests del motor VaR
+├── tests/                            101 tests (varengine + backtest de agentes)
 ├── docs/risk_report.png              salida de var_analysis.py
 ├── docs/METHODOLOGY.md               documento de metodología (fórmulas y supuestos)
 │
@@ -732,6 +756,7 @@ pip install -r requirements.txt
 | Análisis econofísico corto plazo | `python econofisica_sistema.py` |
 | Análisis largo plazo (burbujas, RMT) | `python econofisica_mediano_largo_plazo.py` |
 | Debate de agentes | `python sistema_agentes.py` |
+| ¿La estrategia de agentes tiene edge? | `python backtest_agentes.py BTC-USD` |
 | Bot en vivo (paper) | editar `CONFIG` y `python paper_trading_bot_fixed.py` |
 
 Dependencias opcionales: `xgboost` (modelo alternativo en el pipeline ML),
@@ -743,7 +768,7 @@ Dependencias opcionales: `xgboost` (modelo alternativo en el pipeline ML),
 
 ```bash
 pip install pytest
-python -m pytest              # 97 tests, ~4 min (los backtests rodantes son lentos)
+python -m pytest              # 101 tests, ~4 min (los backtests rodantes son lentos)
 ```
 
 Los tests verifican **propiedades matemáticas**, no números de una corrida
