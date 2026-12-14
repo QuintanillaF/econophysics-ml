@@ -21,6 +21,8 @@ htmlcov/
 paper_trading.log
 trades_log.json
 debate_log.txt
+estado_binance_bot.json
+auditoria_rechazos.jsonl
 *.log
 # el reporte VaR versionado vive en docs/; ignorar solo copias sueltas en la raíz
 /risk_report.png

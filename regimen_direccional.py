@@ -942,6 +942,7 @@ class SistemaAgentesAdaptativo:
         self.regimenes  = {}          # ticker → RegimenMercado
         self.estrategias = {}         # ticker → ParametrosEstrategia
         self.n_posiciones = 0         # el bot lo actualiza antes del ciclo
+        self.precios_senal = {}       # ticker → (precio, ts) del contexto usado al decidir
         self.log_file   = 'debate_log.txt'
 
         logger.info(f"SistemaAgentesAdaptativo iniciado")
@@ -966,6 +967,7 @@ class SistemaAgentesAdaptativo:
             logger.error(f"Sin contexto para {ticker}")
             return None
         ctx = ContextoMercado(**ctx_dict)
+        self.precios_senal[ticker] = (ctx.precio_actual, time.time())
 
         # Régimen del activo y del mercado general
         reg = self.detector.detectar(ticker)

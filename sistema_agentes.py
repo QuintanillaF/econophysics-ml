@@ -310,7 +310,7 @@ class KillSwitch:
             self.perd_seq = 0 if ganó else self.perd_seq+1
         if self.perd_seq >= self.max_perd: self._activar(f"{self.perd_seq} pérdidas consecutivas"); return True, self.razon
         ahora = datetime.now()
-        self.trades = [t for t in self.trades if (ahora-t).seconds < 3600]
+        self.trades = [t for t in self.trades if (ahora-t).total_seconds() < 3600]
         if len(self.trades) >= self.max_th: self._activar(f"{len(self.trades)} trades/hora"); return True, self.razon
         return False, ""
 
@@ -338,6 +338,7 @@ class SistemaAgentes:
         self.kill      = KillSwitch(max_drawdown=max_drawdown)
         self.kill.inicializar(capital_inicial)
         self.decisiones = []
+        self.precios_senal = {}   # ticker → (precio, ts) del contexto usado al decidir
         self.log_file   = 'debate_log.txt'
 
         fuentes = []
@@ -361,6 +362,7 @@ class SistemaAgentes:
             logger.error(f"Sin contexto para {ticker}"); return None
 
         ctx      = ContextoMercado(**ctx_dict)
+        self.precios_senal[ticker] = (ctx.precio_actual, time.time())
         decision = self.motor.debatir(ctx, self.capital, self.capital_0)
 
         with open(self.log_file, 'a', encoding='utf-8') as f:

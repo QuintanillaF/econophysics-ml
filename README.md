@@ -151,7 +151,7 @@ usa esto para limpiar la covarianza antes de optimizar.
 
 El paquete `varengine/` implementa desde cero la medición de riesgo de mercado y
 su validación supervisora. Es el módulo con test más completos del repo
-(97 tests que verifican **propiedades matemáticas**, no snapshots; 101 con los del backtest de agentes).
+(97 tests que verifican **propiedades matemáticas**, no snapshots; 136 en total con los del backtest de agentes, las compuertas y el bot Binance).
 
 > **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)** — documento de referencia con
 > las fórmulas, hipótesis nulas y supuestos de todo el framework.
@@ -670,6 +670,49 @@ python qft_analysis.py BTC-USD
 - Kill switch que **solo cuenta trades ejecutados** (no análisis).
 - Registro de trades en `trades_log.json` (lo lee el dashboard).
 
+### Compuertas pre-trade en Binance (`compuertas_binance.py`)
+
+Antes de cada compra cripto corre un checklist binario: **compuertas, no puntajes**.
+Una señal fuerte no compensa un control que falla, y si un control no puede
+verificarse (timeout, error, dato viejo) la respuesta es NO (*fail closed*). Se
+corta en la primera compuerta que falla, de la más barata a la más cara:
+
+| # | Compuerta | Rechaza si… |
+|---|---|---|
+| 1 | `senal` | la señal no trae precio o tiene más de 15 min |
+| 2 | `estado_par` | el par no está en TRADING, no acepta MARKET/OCO o el monto no cumple el nocional |
+| 3 | `freno_mercado` | BTC se movió más de ±3 % en la última hora |
+| 4 | `spread` | spread > 10 bps |
+| 5 | `impacto` | el precio promedio de llenado supera al ask en > 0,3 %, o la orden es > 2 % de la profundidad cercana |
+| 6 | `lote` | redondear al `stepSize` deja > 1 % de la posición sin poder venderse |
+| 7 | `persecucion` | el precio ya subió > 1,5 % desde la señal |
+| 8 | `volumen` | < $20M o < 50.000 trades en 24 h |
+| 9 | `frescura` | libro o ticker con más de 10 s |
+
+Los datos salen de la API pública **real** de Binance aunque se opere en testnet.
+Las compuertas solo filtran compras: una venta nunca se bloquea.
+
+Además, en la cuenta Binance del bot:
+
+- **Stop + take profit (OCO)** apenas se llena la compra; si no se puede poner el
+  stop, la posición se cierra en el acto.
+- **Contabilidad propia** (`estado_binance_bot.json`): el testnet trae saldos de
+  regalo, así que las posiciones se toman de lo que compró el bot, no del balance.
+- Límite de **pérdida diaria** (−5 % → sin compras hasta el día siguiente UTC),
+  **pausa de 45 min** tras 3 pérdidas seguidas, **reserva** del 20 % de la
+  ganancia diaria y **escalera** de tamaño según el capital.
+- **Auditoría de rechazos**: cada evaluación queda en `auditoria_rechazos.jsonl`.
+  Una vez por semana:
+
+  ```bash
+  python auditoria_rechazos.py --dias 7 --horizonte 24 --umbral 3
+  ```
+
+  muestra las rechazadas que después subieron (lo que costó cada compuerta) y las
+  aprobadas que después cayeron (las filtraciones).
+
+Todos los umbrales se cambian desde `CONFIG['COMPUERTAS']` sin tocar el módulo.
+
 Se puede correr de dos formas:
 
 **Desde el dashboard** (vista *Bot (paper)*): cargás las API keys de Alpaca paper
@@ -703,6 +746,8 @@ econophysics-ml/
 ├── sistema_agentes.py                debate Bull / Bear / Risk Manager
 ├── regimen_direccional.py            agentes adaptativos por régimen BULL/BEAR/SIDEWAYS
 ├── paper_trading_bot_fixed.py        bot en vivo (Alpaca + Binance testnet)
+├── compuertas_binance.py             checklist pre-trade + riesgo de la cuenta Binance del bot
+├── auditoria_rechazos.py             revisión semanal de las compuertas
 ├── server.py                         API FastAPI
 ├── static/index.html                 dashboard web
 │
@@ -721,7 +766,7 @@ econophysics-ml/
 │
 ├── backtest_agentes.py               ¿el sistema de agentes tiene edge? (walk-forward + DSR + PBO)
 ├── var_analysis.py                   análisis VaR end-to-end (reproduce el hallazgo)
-├── tests/                            101 tests (varengine + backtest de agentes)
+├── tests/                            136 tests (varengine, backtest de agentes, compuertas y bot Binance)
 ├── docs/risk_report.png              salida de var_analysis.py
 ├── docs/METHODOLOGY.md               documento de metodología (fórmulas y supuestos)
 │
@@ -768,7 +813,7 @@ Dependencias opcionales: `xgboost` (modelo alternativo en el pipeline ML),
 
 ```bash
 pip install pytest
-python -m pytest              # 101 tests, ~4 min (los backtests rodantes son lentos)
+python -m pytest              # 136 tests, ~4 min (los backtests rodantes son lentos)
 ```
 
 Los tests verifican **propiedades matemáticas**, no números de una corrida
